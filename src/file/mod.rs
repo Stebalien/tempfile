@@ -495,8 +495,10 @@ impl AsRef<OsStr> for TempPath {
 /// [`std::process::exit()`]: http://doc.rust-lang.org/std/process/fn.exit.html
 /// [`lazy_static`]: https://github.com/rust-lang-nursery/lazy-static.rs/issues/62
 pub struct NamedTempFile<F = File> {
-    path: TempPath,
+    // The file is closed before its path is deleted (fields drop in order): some systems refuse
+    // to delete a file that is open, as Windows does without `FILE_SHARE_DELETE`.
     file: F,
+    path: TempPath,
 }
 
 impl<F> fmt::Debug for NamedTempFile<F> {
