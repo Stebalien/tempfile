@@ -6,11 +6,16 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
 use std::path::Path;
 use std::{io, iter};
 
-use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
+    INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    MoveFileExW, ReOpenFile, SetFileAttributesW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TEMPORARY,
-    FILE_FLAG_DELETE_ON_CLOSE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, MOVEFILE_REPLACE_EXISTING,
+    FileRenameInfoEx, GetFullPathNameW, MoveFileExW, ReOpenFile, SetFileAttributesW,
+    SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TEMPORARY,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, MOVEFILE_REPLACE_EXISTING,
 };
 
 use crate::util;
@@ -89,6 +94,72 @@ pub fn keep(path: &Path) -> io::Result<()> {
     }
 }
 
+const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x0000_0001;
+const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x0000_0002;
+
+unsafe fn full_path_w(path_w: &[u16]) -> io::Result<Vec<u16>> {
+    let mut cap = 260usize;
+    loop {
+        let mut buf = vec![0u16; cap];
+        let len = GetFullPathNameW(
+            path_w.as_ptr(),
+            cap as u32,
+            buf.as_mut_ptr(),
+            std::ptr::null_mut(),
+        );
+        if len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let len = len as usize;
+        if len < cap {
+            buf.truncate(len);
+            return Ok(buf);
+        }
+        cap = len;
+    }
+}
+
+unsafe fn posix_replace(old_path: &Path, new_path_w: &[u16]) -> io::Result<()> {
+    let full_new_w = full_path_w(new_path_w)?;
+    let name_bytes = full_new_w
+        .len()
+        .checked_mul(std::mem::size_of::<u16>())
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination path too long"))?;
+
+    let file = OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(old_path)?;
+    let sample = FILE_RENAME_INFO::default();
+    let header_len = std::ptr::addr_of!(sample.FileName) as usize - (&sample as *const _ as usize);
+    let total_bytes = header_len + name_bytes as usize;
+    let alloc_bytes =
+        (total_bytes + std::mem::size_of::<u16>()).max(std::mem::size_of::<FILE_RENAME_INFO>());
+    let mut buf = vec![0u64; (alloc_bytes + 7) / 8];
+    let info = buf.as_mut_ptr() as *mut FILE_RENAME_INFO;
+    (*info).Anonymous.Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+    (*info).FileNameLength = name_bytes;
+    std::ptr::copy_nonoverlapping(
+        full_new_w.as_ptr(),
+        std::ptr::addr_of_mut!((*info).FileName) as *mut u16,
+        full_new_w.len(),
+    );
+
+    if SetFileInformationByHandle(
+        file.as_raw_handle() as HANDLE,
+        FileRenameInfoEx,
+        buf.as_ptr() as *const _,
+        total_bytes as u32,
+    ) == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
 pub fn persist(old_path: &Path, new_path: &Path, overwrite: bool) -> io::Result<()> {
     unsafe {
         let old_path_w = to_utf16(old_path);
@@ -100,14 +171,37 @@ pub fn persist(old_path: &Path, new_path: &Path, overwrite: bool) -> io::Result<
             return Err(io::Error::last_os_error());
         }
 
-        let mut flags = 0;
+        let res = if overwrite {
+            match posix_replace(old_path, &new_path_w) {
+                Ok(()) => Ok(()),
+                Err(e)
+                    if matches!(
+                        e.raw_os_error().map(|c| c as u32),
+                        Some(
+                            ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION
+                        )
+                    ) =>
+                {
+                    if MoveFileExW(
+                        old_path_w.as_ptr(),
+                        new_path_w.as_ptr(),
+                        MOVEFILE_REPLACE_EXISTING,
+                    ) == 0
+                    {
+                        Err(io::Error::last_os_error())
+                    } else {
+                        Ok(())
+                    }
+                }
+                Err(e) => Err(e),
+            }
+        } else if MoveFileExW(old_path_w.as_ptr(), new_path_w.as_ptr(), 0) == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        };
 
-        if overwrite {
-            flags |= MOVEFILE_REPLACE_EXISTING;
-        }
-
-        if MoveFileExW(old_path_w.as_ptr(), new_path_w.as_ptr(), flags) == 0 {
-            let e = io::Error::last_os_error();
+        if let Err(e) = res {
             // If this fails, the temporary file is now un-hidden and no longer marked temporary
             // (slightly less efficient) but it will still work.
             let _ = SetFileAttributesW(old_path_w.as_ptr(), FILE_ATTRIBUTE_TEMPORARY);
