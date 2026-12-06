@@ -8,6 +8,10 @@ on:
     branches:
       - master
 
+env:
+  # Override the resolver setting in `.cargo/config.toml`.
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow
+
 permissions: {}
 jobs:
   freebsd:

@@ -11,6 +11,8 @@ on:
 permissions: {}
 
 env:
+  # Override the resolver setting in `.cargo/config.toml`.
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow
   REDOXER_QEMU_ARGS: "-smp 1"
 
 jobs:
