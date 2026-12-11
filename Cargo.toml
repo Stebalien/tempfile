@@ -33,7 +33,7 @@ getrandom = { version = "0.4", default-features = false, optional = true }
 rustix = { version = "1.1.4", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
-version = ">=0.52, <0.62"
+version = ">=0.52, <0.102"
 features = [
     "Win32_Storage_FileSystem",
     "Win32_Foundation",
