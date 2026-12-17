@@ -7,10 +7,10 @@
 // except according to those terms.
 
 use std::ffi::OsStr;
-use std::fs::remove_dir_all;
+use std::fs::{self, remove_dir_all};
 use std::mem;
 use std::path::{self, Path, PathBuf};
-use std::{fmt, io};
+use std::{error, fmt, io};
 
 use crate::error::IoResultExt;
 use crate::Builder;
@@ -105,6 +105,41 @@ pub fn tempdir() -> io::Result<TempDir> {
 /// [resource-leaking]: struct.TempDir.html#resource-leaking
 pub fn tempdir_in<P: AsRef<Path>>(dir: P) -> io::Result<TempDir> {
     TempDir::new_in(dir)
+}
+
+/// Error returned when persisting a temporary directory fails.
+#[derive(Debug)]
+pub struct DirPersistError {
+    /// The underlying IO error.
+    pub error: io::Error,
+    /// The temporary directory that couldn't be persisted.
+    pub dir: TempDir,
+}
+
+impl From<DirPersistError> for io::Error {
+    #[inline]
+    fn from(error: DirPersistError) -> io::Error {
+        error.error
+    }
+}
+
+impl From<DirPersistError> for TempDir {
+    #[inline]
+    fn from(error: DirPersistError) -> TempDir {
+        error.dir
+    }
+}
+
+impl fmt::Display for DirPersistError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("failed to persist temporary directory")
+    }
+}
+
+impl error::Error for DirPersistError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        Some(&self.error)
+    }
 }
 
 /// A directory in the filesystem that is automatically deleted when
@@ -418,6 +453,51 @@ impl TempDir {
     pub fn keep(mut self) -> PathBuf {
         self.disable_cleanup(true);
         mem::replace(&mut self.path, PathBuf::new().into_boxed_path()).into()
+    }
+
+    /// Persist the temporary directory at the target path, returning the
+    /// [`PathBuf`] where it is located.
+    ///
+    /// This moves the directory (including its contents) to `new_path` and
+    /// consumes the [`TempDir`] without deleting it, so the directory will
+    /// no longer be automatically deleted. If this method fails, it will
+    /// return `self` in the resulting [`DirPersistError`].
+    ///
+    /// Note: Temporary directories cannot be persisted across filesystems.
+    /// Whether an existing directory at the target path is replaced depends
+    /// on the platform; on Unix, renaming onto an existing empty directory
+    /// replaces it, while renaming onto a non-empty directory fails.
+    ///
+    /// # Errors
+    ///
+    /// If the directory cannot be moved to the new location, `Err` is
+    /// returned.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tempfile::TempDir;
+    ///
+    /// let tmp_dir = TempDir::new()?;
+    /// let path = tmp_dir.persist("./saved_dir")?;
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    ///
+    /// [`TempDir`]: struct.TempDir.html
+    /// [`PathBuf`]: http://doc.rust-lang.org/std/path/struct.PathBuf.html
+    /// [`DirPersistError`]: struct.DirPersistError.html
+    pub fn persist<P: AsRef<Path>>(mut self, new_path: P) -> Result<PathBuf, DirPersistError> {
+        let new_path = new_path.as_ref();
+        match fs::rename(&self.path, new_path) {
+            Ok(()) => {
+                self.disable_cleanup(true);
+                Ok(new_path.to_owned())
+            }
+            Err(e) => Err(DirPersistError {
+                error: e,
+                dir: self,
+            }),
+        }
     }
 
     /// Disable cleanup of the temporary directory. If `disable_cleanup` is `true`, the temporary

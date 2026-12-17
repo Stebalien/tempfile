@@ -207,7 +207,7 @@ mod util;
 
 pub mod env;
 
-pub use crate::dir::{tempdir, tempdir_in, TempDir};
+pub use crate::dir::{tempdir, tempdir_in, DirPersistError, TempDir};
 pub use crate::file::{
     tempfile, tempfile_in, NamedTempFile, PathPersistError, PersistError, TempPath,
 };
