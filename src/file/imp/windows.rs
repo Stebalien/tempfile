@@ -3,7 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::{io, iter};
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
@@ -17,6 +17,58 @@ use crate::util;
 
 fn to_utf16(s: &Path) -> Vec<u16> {
     s.as_os_str().encode_wide().chain(iter::once(0)).collect()
+}
+
+fn path_for_windows_api(path: &Path) -> io::Result<PathBuf> {
+    let is_verbatim = matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(
+                prefix.kind(),
+                Prefix::Verbatim(_)
+                    | Prefix::VerbatimUNC(_, _)
+                    | Prefix::VerbatimDisk(_)
+                    | Prefix::DeviceNS(_)
+            )
+    );
+    if is_verbatim {
+        return Ok(path.to_path_buf());
+    }
+
+    let path_len = path.as_os_str().encode_wide().count();
+    let may_be_long = if path_len >= 260 || is_drive_relative(path) {
+        true
+    } else if path.is_absolute() {
+        false
+    } else {
+        std::env::current_dir()?.as_os_str().encode_wide().count() + path_len + 1 >= 260
+    };
+    if !may_be_long {
+        return Ok(path.to_path_buf());
+    }
+
+    let file_name = match path.file_name() {
+        Some(file_name) => file_name,
+        None => return Ok(path.to_path_buf()),
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let extended_path = std::fs::canonicalize(parent)?.join(file_name);
+    if extended_path.as_os_str().encode_wide().count() >= 260 {
+        Ok(extended_path)
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
+fn is_drive_relative(path: &Path) -> bool {
+    !path.is_absolute()
+        && matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+        )
 }
 
 fn not_supported<T>(msg: &str) -> io::Result<T> {
@@ -80,7 +132,7 @@ pub fn reopen(file: &File, _path: &Path) -> io::Result<File> {
 
 pub fn keep(path: &Path) -> io::Result<()> {
     unsafe {
-        let path_w = to_utf16(path);
+        let path_w = to_utf16(&path_for_windows_api(path)?);
         if SetFileAttributesW(path_w.as_ptr(), FILE_ATTRIBUTE_NORMAL) == 0 {
             Err(io::Error::last_os_error())
         } else {
@@ -91,8 +143,8 @@ pub fn keep(path: &Path) -> io::Result<()> {
 
 pub fn persist(old_path: &Path, new_path: &Path, overwrite: bool) -> io::Result<()> {
     unsafe {
-        let old_path_w = to_utf16(old_path);
-        let new_path_w = to_utf16(new_path);
+        let old_path_w = to_utf16(&path_for_windows_api(old_path)?);
+        let new_path_w = to_utf16(&path_for_windows_api(new_path)?);
 
         // Don't succeed if this fails. We don't want to claim to have successfully persisted a file
         // still marked as temporary because this file won't have the same consistency guarantees.
