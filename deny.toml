@@ -16,6 +16,16 @@ multiple-versions = "deny"
 skip-tree = []
 wildcards = "deny"
 
+[[bans.skip]]
+  crate = "windows-sys"
+  deny-multiple-versions = false
+  reason = "rustix depends on an older windows-sys version"
+
+[[bans.skip]]
+  crate = "windows-link"
+  deny-multiple-versions = false
+  reason = "rustix depends on an older windows-link version"
+
 [sources]
 allow-git = []
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
