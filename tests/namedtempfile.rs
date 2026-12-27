@@ -81,6 +81,97 @@ fn test_persist() {
     std::fs::remove_file(&persist_path).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn test_long_path_persist_and_keep() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    configure_wasi_temp_dir();
+
+    let tmpdir = tempdir().unwrap();
+    let mut long_dir = tmpdir.path().to_path_buf();
+    while long_dir.as_os_str().encode_wide().count() <= 260 {
+        long_dir.push("d".repeat(50));
+    }
+    std::fs::create_dir_all(&long_dir).unwrap();
+
+    let (_, kept_path) = NamedTempFile::new_in(&long_dir).unwrap().keep().unwrap();
+    assert!(kept_path.exists());
+
+    let persisted_path = long_dir.join("persisted");
+    NamedTempFile::new_in(&long_dir)
+        .unwrap()
+        .persist(&persisted_path)
+        .unwrap();
+    assert!(persisted_path.exists());
+
+    let persisted_path_from_short_source = long_dir.join("persisted-from-short-source");
+    NamedTempFile::new()
+        .unwrap()
+        .persist(&persisted_path_from_short_source)
+        .unwrap();
+    assert!(persisted_path_from_short_source.exists());
+
+    let verbatim_dir = std::fs::canonicalize(&long_dir).unwrap();
+    assert!(verbatim_dir.to_string_lossy().starts_with(r"\\?\"));
+    let (_, verbatim_kept_path) = NamedTempFile::new_in(&verbatim_dir)
+        .unwrap()
+        .keep()
+        .unwrap();
+    assert!(verbatim_kept_path.exists());
+
+    let dot_segments_dir = long_dir
+        .join(".")
+        .join("..")
+        .join(long_dir.file_name().unwrap());
+    let (_, dot_segments_kept_path) = NamedTempFile::new_in(&dot_segments_dir)
+        .unwrap()
+        .keep()
+        .unwrap();
+    assert!(dot_segments_kept_path.exists());
+
+    let mut forward_slash = long_dir.as_os_str().encode_wide().collect::<Vec<_>>();
+    for character in &mut forward_slash {
+        if *character == b'\\' as u16 {
+            *character = b'/' as u16;
+        }
+    }
+    let forward_slash_dir = PathBuf::from(OsString::from_wide(&forward_slash));
+    let (_, forward_slash_kept_path) = NamedTempFile::new_in(&forward_slash_dir)
+        .unwrap()
+        .keep()
+        .unwrap();
+    assert!(forward_slash_kept_path.exists());
+
+    let relative_tmpdir = tempfile::tempdir_in(".").unwrap();
+    let cwd = std::env::current_dir().unwrap();
+    let relative_root = relative_tmpdir.path().strip_prefix(&cwd).unwrap();
+    let mut relative_long_dir = relative_root.to_path_buf();
+    while cwd
+        .join(&relative_long_dir)
+        .as_os_str()
+        .encode_wide()
+        .count()
+        <= 260
+    {
+        relative_long_dir.push("d".repeat(50));
+    }
+    std::fs::create_dir_all(&relative_long_dir).unwrap();
+
+    let (_, relative_kept_path) = NamedTempFile::new_in(&relative_long_dir)
+        .unwrap()
+        .keep()
+        .unwrap();
+    assert!(relative_kept_path.exists());
+
+    let relative_persist_path = relative_long_dir.join("persisted");
+    NamedTempFile::new_in(&relative_long_dir)
+        .unwrap()
+        .persist(&relative_persist_path)
+        .unwrap();
+    assert!(relative_persist_path.exists());
+}
+
 #[test]
 fn test_persist_noclobber() {
     configure_wasi_temp_dir();
