@@ -1,4 +1,3 @@
-
 [advisories]
 yanked = "deny"
 ignore = []
@@ -16,13 +15,6 @@ deny = []
 multiple-versions = "deny"
 skip-tree = []
 wildcards = "deny"
-
-[[bans.skip]]
-  crate = "wit-bindgen"
-  deny-multiple-versions = false
-  reason = "wasip2 v wasip3, this won't make a difference at runtime anyways"
-
-
 
 [sources]
 allow-git = []
