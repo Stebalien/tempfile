@@ -189,3 +189,34 @@ fn test_disable_cleanup() {
         }
     }
 }
+
+#[test]
+fn test_persist() {
+    let parent = TempDir::new().unwrap();
+    let tmp = TempDir::new_in(parent.path()).unwrap();
+    std::fs::write(tmp.path().join("note.txt"), "Brian was here.").unwrap();
+
+    let target = parent.path().join("saved");
+    let path = tmp.persist(&target).unwrap();
+    assert_eq!(path, target);
+    assert_eq!(
+        std::fs::read_to_string(target.join("note.txt")).unwrap(),
+        "Brian was here."
+    );
+}
+
+#[test]
+fn test_persist_failure_returns_dir() {
+    let parent = TempDir::new().unwrap();
+    let tmp = TempDir::new_in(parent.path()).unwrap();
+    let tmp_path = tmp.path().to_owned();
+
+    // The target's parent does not exist, so the rename must fail and
+    // hand the TempDir back instead of deleting it.
+    let err = tmp
+        .persist(parent.path().join("missing").join("saved"))
+        .unwrap_err();
+    assert!(tmp_path.exists());
+    let tmp: TempDir = err.into();
+    assert_eq!(tmp.path(), tmp_path);
+}
