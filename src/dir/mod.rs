@@ -260,7 +260,7 @@ impl TempDir {
     /// use std::io::Write;
     /// use tempfile::TempDir;
     ///
-    /// // Create a directory inside of the current directory
+    /// // Create a directory inside of `env::temp_dir()`
     /// let tmp_dir = TempDir::with_prefix("foo-")?;
     /// let tmp_name = tmp_dir.path().file_name().unwrap().to_str().unwrap();
     /// assert!(tmp_name.starts_with("foo-"));
@@ -285,7 +285,7 @@ impl TempDir {
     /// use std::io::Write;
     /// use tempfile::TempDir;
     ///
-    /// // Create a directory inside of the current directory
+    /// // Create a directory inside of `env::temp_dir()`
     /// let tmp_dir = TempDir::with_suffix("-foo")?;
     /// let tmp_name = tmp_dir.path().file_name().unwrap().to_str().unwrap();
     /// assert!(tmp_name.ends_with("-foo"));
