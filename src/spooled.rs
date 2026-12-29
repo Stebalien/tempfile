@@ -198,10 +198,12 @@ impl Read for SpooledTempFile {
 
 impl Write for SpooledTempFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        // roll over to file if necessary
+        // roll over to file if necessary; an empty write never needs to,
+        // even if the cursor is past `max_size`
         if matches!(
             &self.inner, SpooledData::InMemory(cursor)
-            if cursor.position().saturating_add(buf.len() as u64) > self.max_size as u64
+            if !buf.is_empty()
+                && cursor.position().saturating_add(buf.len() as u64) > self.max_size as u64
         ) {
             self.roll()?;
         }
@@ -217,10 +219,11 @@ impl Write for SpooledTempFile {
         if matches!(
             &self.inner, SpooledData::InMemory(cursor)
             // Borrowed from the rust standard library.
-            if bufs
-                .iter()
-                .fold(cursor.position(), |a, b| a.saturating_add(b.len() as u64))
-                > self.max_size as u64
+            if bufs.iter().any(|b| !b.is_empty())
+                && bufs
+                    .iter()
+                    .fold(cursor.position(), |a, b| a.saturating_add(b.len() as u64))
+                    > self.max_size as u64
         ) {
             self.roll()?;
         }

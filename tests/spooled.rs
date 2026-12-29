@@ -370,3 +370,18 @@ fn test_set_len_truncation() {
     assert!(t.set_len(usize::MAX as u64 + 5).is_ok());
     assert!(t.is_rolled());
 }
+
+#[test]
+fn test_empty_write_past_max_size_does_not_roll() {
+    configure_wasi_temp_dir();
+
+    // Rolling over would fail in this directory, so an empty write must not
+    // attempt it even though the cursor is past `max_size`.
+    let mut t = spooled_tempfile_in(10, "/does-not-exist/");
+    assert_eq!(t.seek(SeekFrom::Start(100)).unwrap(), 100);
+    assert_eq!(t.write(&[]).unwrap(), 0);
+    assert_eq!(t.write_vectored(&[]).unwrap(), 0);
+    assert_eq!(t.write_vectored(&[std::io::IoSlice::new(&[])]).unwrap(), 0);
+    assert!(!t.is_rolled());
+    assert_eq!(t.stream_position().unwrap(), 100);
+}
