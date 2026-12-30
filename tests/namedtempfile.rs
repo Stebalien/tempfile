@@ -697,3 +697,26 @@ fn test_overly_generic_bounds() {
         };
     }
 }
+
+#[test]
+fn test_persist_over_open_reader() {
+    configure_wasi_temp_dir();
+
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("target.txt");
+    std::fs::write(&target, b"old-content").unwrap();
+
+    // Hold an active reader open on the destination path while persisting over it.
+    let mut reader = File::open(&target).unwrap();
+
+    let mut tmp = NamedTempFile::new_in(dir.path()).unwrap();
+    write!(tmp, "new-content").unwrap();
+    tmp.persist(&target).unwrap();
+
+    let mut old_buf = String::new();
+    reader.read_to_string(&mut old_buf).unwrap();
+    assert_eq!(old_buf, "old-content");
+    drop(reader);
+
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "new-content");
+}
