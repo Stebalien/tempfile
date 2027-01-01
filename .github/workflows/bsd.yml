@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run Tests
-        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           usesh: true
           prepare: pkg install -y rust
@@ -78,7 +78,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run Tests
-        uses: vmactions/midnightbsd-vm@23c48792239f8b168c99af04818d95322ac6aa8b # v1.0.9
+        uses: vmactions/midnightbsd-vm@ab96969e0f799f7d0394adb3a268bb8d5978eb4f # v1.1.0
         with:
           usesh: true
           prepare: mport --quiet install rust >/dev/null || true
